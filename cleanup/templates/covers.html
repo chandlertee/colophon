@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% from "_macros.html" import confidence_bar %}
+{% block title %}Cover triage · Calibre Cleanup{% endblock %}
+
+{% block content %}
+<h1>Cover triage</h1>
+<p class="muted">{{ items | length }} books with missing or low-confidence covers.</p>
+
+<div class="grid grid-covers">
+  {% for b in items %}
+    <article class="book-card slim">
+      <a href="/book/{{ b.book_id }}">
+        <img src="/covers/{{ b.book_id }}.jpg" class="cover" loading="lazy">
+      </a>
+      <h3>{{ b.calibre.title if b.calibre else '(no title)' }}</h3>
+      <p class="authors muted">{{ b.calibre.authors | join(', ') if b.calibre and b.calibre.authors else '—' }}</p>
+      {{ confidence_bar(b.score) }}
+    </article>
+  {% endfor %}
+</div>
+{% endblock %}

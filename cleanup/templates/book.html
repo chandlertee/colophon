@@ -1,0 +1,220 @@
+{% extends "base.html" %}
+{% from "_macros.html" import confidence_bar, status_pill %}
+{% block title %}Book {{ b.book_id }} · Calibre Cleanup{% endblock %}
+
+{% block content %}
+<a href="/" class="back">← inbox</a>
+
+{% set isbn_ev = b.evidence.isbn or {} %}
+{% set fetched = b.evidence.isbn_fetched or {} %}
+{% set fetched_ok = fetched and fetched.get('status') == 'ok' and fetched.get('title') %}
+{% set fetched_year = fetched.get('pubdate', '')[:4] if fetched.get('pubdate') else '' %}
+
+<section class="book-detail compact">
+  <img src="/covers/{{ b.book_id }}.jpg" class="cover-large">
+
+  <div class="info">
+    <h1>{{ b.calibre.title if b.calibre else '(no title)' }}</h1>
+    <p class="authors">{{ b.calibre.authors | join(', ') if b.calibre and b.calibre.authors else '(no authors)' }}</p>
+    <p>
+      {{ status_pill(b.status) }} ·
+      score {{ confidence_bar(b.score) }} ·
+      {% if isbn_ev.canonical %}
+        ISBN <code>{{ isbn_ev.canonical }}</code>
+        ({{ '%.2f'|format(isbn_ev.confidence or 0) }})
+        {% if isbn_ev.suspect %}<span class="pill bad">suspect</span>{% endif %}
+      {% else %}
+        <span class="muted">no ISBN</span>
+      {% endif %}
+    </p>
+
+    {# Decision controls — flip-back-to-pending lives here too, so a book
+       the user previously rejected can be re-opened without curl-ing the
+       API by hand. #}
+    <div class="decision-bar" data-current="{{ b.decision }}">
+      <span class="decision-label muted">Decision:</span>
+      <button type="button" class="dec-btn" data-decision="pending"
+              {% if b.decision == 'pending' %}aria-current="true"{% endif %}>
+        Pending
+      </button>
+      <button type="button" class="dec-btn" data-decision="accepted"
+              {% if b.decision == 'accepted' %}aria-current="true"{% endif %}>
+        ✓ Accepted
+      </button>
+      <button type="button" class="dec-btn" data-decision="rejected"
+              {% if b.decision == 'rejected' %}aria-current="true"{% endif %}>
+        ✗ Rejected
+      </button>
+    </div>
+  </div>
+</section>
+
+{% if fetched_ok %}
+<section class="isbn-match">
+  <h2>📚 ISBN match — authoritative</h2>
+  <p class="isbn-source muted">
+    Source: <strong>{{ isbn_ev.source }}</strong> ·
+    fetched canonical metadata via fetch-ebook-metadata
+  </p>
+  <div class="two-col">
+    <div>
+      <h3>Current (Calibre)</h3>
+      <dl>
+        <dt>Title</dt><dd>{{ b.calibre.title if b.calibre else '—' }}</dd>
+        <dt>Authors</dt><dd>{{ b.calibre.authors | join(', ') if b.calibre and b.calibre.authors else '—' }}</dd>
+        <dt>Publisher</dt><dd>{{ b.calibre.publisher if b.calibre and b.calibre.publisher else '—' }}</dd>
+        <dt>Year</dt><dd>{{ b.calibre.pubdate[:4] if b.calibre and b.calibre.pubdate else '—' }}</dd>
+        <dt>ISBN</dt><dd>{{ b.calibre.isbn if b.calibre and b.calibre.isbn else '—' }}</dd>
+      </dl>
+    </div>
+    <div>
+      <h3>From ISBN lookup</h3>
+      <dl>
+        <dt>Title</dt><dd><strong>{{ fetched.title }}</strong></dd>
+        <dt>Authors</dt><dd>{{ fetched.authors | join(', ') if fetched.authors else '—' }}</dd>
+        <dt>Publisher</dt><dd>{{ fetched.publisher or '—' }}</dd>
+        <dt>Year</dt><dd>{{ fetched_year or '—' }}</dd>
+        <dt>ISBN</dt><dd><code>{{ isbn_ev.canonical }}</code></dd>
+      </dl>
+    </div>
+  </div>
+  <button type="button" class="btn-primary" id="btn-apply-isbn">
+    Apply all metadata from ISBN
+  </button>
+</section>
+{% elif isbn_ev.canonical and not fetched %}
+<section class="isbn-match isbn-pending">
+  <h2>📚 ISBN candidate</h2>
+  <p>
+    ISBN <code>{{ isbn_ev.canonical }}</code> from {{ isbn_ev.source }} —
+    no canonical metadata fetched yet. Run the worker to populate.
+  </p>
+</section>
+{% elif isbn_ev.canonical and fetched and fetched.get('status') != 'ok' %}
+<section class="isbn-match isbn-failed">
+  <h2>📚 ISBN candidate</h2>
+  <p>
+    ISBN <code>{{ isbn_ev.canonical }}</code> — lookup returned
+    <strong>{{ fetched.get('status') or 'unknown' }}</strong>
+    {% if fetched.get('error') %}({{ fetched.error }}){% endif %}.
+  </p>
+</section>
+{% endif %}
+
+{% if b.evidence.ai %}
+<details class="collapsible">
+  <summary>AI proposal (conf {{ '%.2f'|format(b.evidence.ai.confidence or 0) }}) — {{ b.evidence.ai.title or '(no title)' }}</summary>
+  <section class="block">
+    <div class="two-col">
+      <div>
+        <h3>Current</h3>
+        <dl>
+          <dt>Title</dt><dd>{{ b.calibre.title if b.calibre else '—' }}</dd>
+          <dt>Authors</dt><dd>{{ b.calibre.authors | join(', ') if b.calibre else '—' }}</dd>
+          <dt>ISBN</dt><dd>{{ b.calibre.isbn if b.calibre else '—' }}</dd>
+        </dl>
+      </div>
+      <div>
+        <h3>Proposed</h3>
+        <dl>
+          <dt>Title</dt><dd>{{ b.evidence.ai.title or '—' }}</dd>
+          <dt>Authors</dt><dd>{{ b.evidence.ai.authors | join(', ') if b.evidence.ai.authors else '—' }}</dd>
+          <dt>ISBN</dt><dd>{{ b.evidence.ai.isbn or '—' }}</dd>
+          <dt>Year</dt><dd>{{ b.evidence.ai.year or '—' }}</dd>
+          <dt>Publisher</dt><dd>{{ b.evidence.ai.publisher or '—' }}</dd>
+        </dl>
+        <p class="evidence muted">{{ b.evidence.ai.evidence }}</p>
+
+        <form id="accept-form">
+          <label><input type="checkbox" name="accept_title" checked> Accept title</label>
+          <label><input type="checkbox" name="accept_authors" checked> Accept authors</label>
+          <label><input type="checkbox" name="accept_isbn"> Accept ISBN</label>
+          <button type="button" class="btn-primary" id="btn-accept">Apply to Calibre</button>
+        </form>
+      </div>
+    </div>
+  </section>
+</details>
+{% endif %}
+
+<details class="collapsible">
+  <summary>Raw evidence</summary>
+  <section class="block">
+    <pre class="evidence-json">{{ b.evidence | tojson(indent=2) }}</pre>
+  </section>
+</details>
+
+<script>
+(function () {
+  const bid = {{ b.book_id }};
+
+  // Decision flipper — one POST per click, reload on success so any
+  // inline state (status pill, AI panel) reflects the new ground truth.
+  document.querySelectorAll('.dec-btn').forEach(btn => {
+    btn.onclick = async () => {
+      const decision = btn.dataset.decision;
+      const bar = btn.closest('.decision-bar');
+      if (bar && bar.dataset.current === decision) return;
+      btn.disabled = true;
+      const r = await fetch(`/api/book/${bid}/decision`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({decision}),
+      });
+      if (r.ok) location.reload();
+      else {
+        btn.disabled = false;
+        alert(`Failed: ${await r.text()}`);
+      }
+    };
+  });
+
+  const btn = document.getElementById('btn-accept');
+  if (btn) btn.onclick = async () => {
+    const form = document.getElementById('accept-form');
+    const body = {
+      accept_title: form.accept_title.checked,
+      accept_authors: form.accept_authors.checked,
+      accept_isbn: form.accept_isbn.checked,
+    };
+    const resp = await fetch(`/api/book/${bid}/accept-proposal`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body),
+    });
+    if (resp.ok) location.reload();
+    else alert(`Failed: ${await resp.text()}`);
+  };
+
+  const btnIsbn = document.getElementById('btn-apply-isbn');
+  if (btnIsbn) btnIsbn.onclick = async () => {
+    if (!confirm('Overwrite title, authors, publisher, year, and ISBN in Calibre with the fetched values?')) return;
+    const fetchedYear = {{ fetched_year | tojson }};
+    const fetchedPublisher = {{ (fetched.publisher or '') | tojson }};
+    const body = {
+      accept_title: true,
+      accept_authors: true,
+      accept_isbn: true,
+      title_override: {{ (fetched.title or '') | tojson }},
+      authors_override: {{ (fetched.authors or []) | tojson }},
+      isbn_override: {{ (isbn_ev.canonical or '') | tojson }},
+      publisher_override: fetchedPublisher || null,
+      year_override: fetchedYear ? parseInt(fetchedYear, 10) : null,
+    };
+    btnIsbn.disabled = true;
+    btnIsbn.textContent = 'Applying...';
+    const resp = await fetch(`/api/book/${bid}/accept-proposal`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body),
+    });
+    if (resp.ok) location.reload();
+    else {
+      btnIsbn.disabled = false;
+      btnIsbn.textContent = 'Apply all metadata from ISBN';
+      alert(`Failed: ${await resp.text()}`);
+    }
+  };
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,57 @@
+{% macro confidence_bar(score) %}
+  {% set pct = (score * 100) | round | int %}
+  {% set cls = 'good' if score >= 0.9 else ('warn' if score >= 0.5 else 'bad') %}
+  <div class="cbar {{ cls }}" title="{{ '%.2f'|format(score) }}">
+    <div class="cbar-fill" style="width: {{ pct }}%"></div>
+    <span class="cbar-text">{{ '%.2f'|format(score) }}</span>
+  </div>
+{% endmacro %}
+
+{% macro status_pill(status) %}
+  <span class="pill status-{{ status }}">{{ status | replace('_', ' ') }}</span>
+{% endmacro %}
+
+{% macro book_card(b, show_winner=False) %}
+  <article class="book-card" data-book-id="{{ b.book_id }}">
+    <a href="/book/{{ b.book_id }}" class="cover-link">
+      <img src="/covers/{{ b.book_id }}.jpg" alt="cover" class="cover" loading="lazy">
+    </a>
+    <div class="meta">
+      <h3 class="title">{{ b.calibre.title if b.calibre else (b.evidence.embedded.title if b.evidence.embedded else '(no title)') }}</h3>
+      <p class="authors">
+        {% set authors = (b.calibre.authors if b.calibre else b.evidence.embedded.authors) or [] %}
+        {{ authors | join(', ') if authors else '(no authors)' }}
+      </p>
+      <p class="isbn">
+        ISBN
+        {% set isbn = b.evidence.isbn or {} %}
+        {% if isbn.canonical %}
+          <code>{{ isbn.canonical }}</code>
+          {% if isbn.suspect %}<span class="pill bad">suspect</span>{% endif %}
+        {% else %}
+          <span class="muted">(none)</span>
+        {% endif %}
+      </p>
+      <p class="size">
+        {% set formats = b.calibre.formats if b.calibre else [] %}
+        {{ formats | join(' / ') }}
+      </p>
+      <div class="score-row">
+        {{ confidence_bar(b.score) }}
+      </div>
+      {% if show_winner %}
+        <label class="winner-radio">
+          <input type="radio" name="winner" value="{{ b.book_id }}">
+          Pick as winner
+        </label>
+      {% endif %}
+      <div class="actions">
+        <button class="btn-trash"
+                hx-post="/api/book/{{ b.book_id }}/trash"
+                hx-confirm="Move book {{ b.book_id }} to trash?"
+                hx-swap="outerHTML"
+                hx-target="closest .book-card">Trash</button>
+      </div>
+    </div>
+  </article>
+{% endmacro %}

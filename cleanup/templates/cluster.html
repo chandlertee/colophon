@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% from "_macros.html" import confidence_bar, book_card %}
+{% block title %}Cluster {{ cluster.cluster_id }} · Calibre Cleanup{% endblock %}
+
+{% block content %}
+<section class="cluster-header">
+  <a href="/" class="back">← inbox</a>
+  <h1>Cluster #{{ cluster.cluster_id }}</h1>
+  <div class="verdict
+              {% if cluster.relationship == 'identical' or cluster.relationship == 'same-work-different-edition' %}
+                {% if cluster.ai_agreed %}good{% else %}warn{% endif %}
+              {% elif cluster.relationship == 'different-works' %}
+                bad
+              {% else %}warn{% endif %}">
+    <span class="verdict-rel">{{ cluster.relationship }}</span>
+    <span class="verdict-conf">conf {{ '%.2f'|format(cluster.ai_confidence) }}</span>
+    {% if cluster.ai_agreed %}<span class="pill good">all 3 prompts agreed</span>{% endif %}
+  </div>
+
+  {% if differences %}
+  <details class="differences">
+    <summary>Differences ({{ differences | length }})</summary>
+    <ul>
+      {% for d in differences %}<li>{{ d }}</li>{% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+
+  {% if reasonings %}
+  <details class="reasonings">
+    <summary>AI reasoning ({{ reasonings | length }} prompts)</summary>
+    {% for r in reasonings %}<blockquote>{{ r }}</blockquote>{% endfor %}
+  </details>
+  {% endif %}
+</section>
+
+<form id="cluster-form" class="cluster-grid">
+  {% for m in members %}
+    {{ book_card(m, show_winner=True) }}
+  {% endfor %}
+</form>
+
+<section class="cluster-actions">
+  <button class="btn-primary" id="btn-merge">Merge into selected winner</button>
+  <button class="btn-secondary" id="btn-distinct">Mark all distinct</button>
+  <button class="btn-tertiary" id="btn-defer">Defer</button>
+</section>
+
+<script>
+(function () {
+  const cid = {{ cluster.cluster_id }};
+  function selectedWinner() {
+    const r = document.querySelector('input[name="winner"]:checked');
+    return r ? parseInt(r.value, 10) : null;
+  }
+  async function decide(action, extras) {
+    const body = Object.assign({action}, extras || {});
+    const resp = await fetch(`/api/cluster/${cid}/decision`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body),
+    });
+    if (!resp.ok) {
+      alert(`Failed (${resp.status}): ` + await resp.text());
+      return;
+    }
+    location.href = '/';
+  }
+  document.getElementById('btn-merge').onclick = () => {
+    const winner = selectedWinner();
+    if (!winner) { alert('Pick a winner first.'); return; }
+    if (!confirm('Merge ' + ({{ members | length }} - 1) + ' loser(s) into book ' + winner + '?')) return;
+    decide('merge', {winner_id: winner});
+  };
+  document.getElementById('btn-distinct').onclick = () => {
+    if (!confirm('Mark all members as distinct (not duplicates)?')) return;
+    decide('distinct');
+  };
+  document.getElementById('btn-defer').onclick = () => decide('defer');
+})();
+</script>
+{% endblock %}

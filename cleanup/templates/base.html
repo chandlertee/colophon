@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Calibre Cleanup{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/htmx.min.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a href="/" class="brand">📚 Calibre Cleanup</a>
+    <nav class="nav">
+      <a href="/">Dashboard</a>
+      <a href="/titles">Titles</a>
+      <a href="/clusters">Clusters</a>
+      <a href="/covers">Covers</a>
+      <a href="/categorize">Categorize</a>
+      <a href="/trash">Trash</a>
+    </nav>
+    <div class="worker-pill" id="worker-pill"
+         hx-get="/api/worker/status" hx-trigger="load, every 5s"
+         hx-swap="innerHTML">…</div>
+    <form action="/api/worker/run" method="post" class="run-btn">
+      <button type="submit">↻ Run worker</button>
+    </form>
+  </header>
+  <main class="container">
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

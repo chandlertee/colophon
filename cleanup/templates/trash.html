@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% from "_macros.html" import confidence_bar %}
+{% block title %}Trash · Calibre Cleanup{% endblock %}
+
+{% block content %}
+<h1>Junk triage</h1>
+<p class="muted">{{ items | length }} records flagged as possibly junk.</p>
+
+<div class="grid grid-trash">
+  {% for b in items %}
+    <article class="book-card" data-book-id="{{ b.book_id }}">
+      <img src="/covers/{{ b.book_id }}.jpg" class="cover" loading="lazy">
+      <h3>{{ b.calibre.title if b.calibre else '(no title)' }}</h3>
+      <p class="authors muted">{{ b.calibre.authors | join(', ') if b.calibre else '—' }}</p>
+      {% set j = b.evidence.junk or {} %}
+      <p class="reasoning muted">{{ j.reasoning or '—' }}</p>
+      <p>{{ confidence_bar(b.score) }}</p>
+      <div class="actions">
+        <button class="btn-trash"
+                hx-post="/api/book/{{ b.book_id }}/trash"
+                hx-confirm="Move book {{ b.book_id }} to trash?"
+                hx-target="closest .book-card"
+                hx-swap="outerHTML">Trash</button>
+      </div>
+    </article>
+  {% endfor %}
+</div>
+{% endblock %}

@@ -1,0 +1,23 @@
+# Trim build context. The Dockerfile only needs pyproject.toml + cleanup/.
+.git/
+.github/
+.venv/
+.claude/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.DS_Store
+cleanup/legacy/
+cleanup/reports/
+cleanup/backups/
+cleanup/logs/
+cleanup/staging/
+cleanup/tests/fixtures/
+config/
+bin/
+PLAN.md
+docker-compose.yml
+.env
+.env.local

@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Duplicate clusters{% endblock %}
+
+{% block content %}
+<a href="/" class="back">← dashboard</a>
+<h1>Duplicate clusters</h1>
+<p class="muted">{{ rows|length }} pending clusters. Open one to compare covers.</p>
+
+{% if not rows %}
+<section class="block empty">
+  <h2>No pending clusters</h2>
+  <p class="muted">All duplicate decisions have been made. Re-run the worker to find new ones.</p>
+</section>
+{% endif %}
+
+<div class="cluster-index-list">
+{% for r in rows %}
+  <a href="/cluster/{{ r.cluster.cluster_id }}" class="cluster-row">
+    <div class="cluster-meta">
+      <strong>Cluster #{{ r.cluster.cluster_id }}</strong>
+      <span class="pill {% if r.cluster.ai_agreed %}good{% else %}warn{% endif %}">
+        {{ r.cluster.relationship }} · {{ '%.2f'|format(r.cluster.ai_confidence) }}
+      </span>
+      <span class="muted">{{ r.members|length }} books</span>
+    </div>
+    <div class="cluster-thumbs">
+      {% for bid in r.members %}
+        <img src="/covers/{{ bid }}.jpg" class="thumb" loading="lazy" alt="cover">
+      {% endfor %}
+    </div>
+  </a>
+{% endfor %}
+</div>
+{% endblock %}

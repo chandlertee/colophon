@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}Decisions · Calibre Cleanup{% endblock %}
+
+{% block content %}
+<header class="titles-header">
+  <a href="/" class="back">← dashboard</a>
+  <h1>Decisions</h1>
+  <p class="muted">
+    Books you've already triaged. Flip a row back to <em>pending</em> to
+    re-surface it in the inbox.
+  </p>
+</header>
+
+{% if not items %}
+<section class="block empty">
+  <h2>No decisions yet</h2>
+  <p class="muted">Once you accept or skip something it shows up here.</p>
+</section>
+{% endif %}
+
+<table class="decisions-table">
+  <thead>
+    <tr>
+      <th>#</th><th>Title</th><th>Authors</th><th>Decision</th><th>When</th><th></th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for item in items %}
+    <tr data-book-id="{{ item.book_id }}" data-decision="{{ item.decision }}">
+      <td><a href="/book/{{ item.book_id }}">{{ item.book_id }}</a></td>
+      <td><a href="/book/{{ item.book_id }}">{{ item.title }}</a></td>
+      <td class="muted">{{ item.authors|join(', ') if item.authors else '—' }}</td>
+      <td>
+        <span class="pill dec-{{ item.decision }}">
+          {% if item.decision == 'accepted' %}✓ accepted
+          {% elif item.decision == 'rejected' %}✗ rejected
+          {% elif item.decision == 'trashed' %}🗑 trashed
+          {% else %}{{ item.decision }}{% endif %}
+        </span>
+      </td>
+      <td class="muted small">{{ (item.updated_at or '')[:16].replace('T', ' ') }}</td>
+      <td>
+        <button type="button" class="btn-tertiary reopen-btn">Re-open</button>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<script>
+document.addEventListener('click', async (e) => {
+  const btn = e.target.closest('.reopen-btn');
+  if (!btn) return;
+  const tr = btn.closest('tr');
+  const bid = tr.dataset.bookId;
+  btn.disabled = true;
+  btn.textContent = 'Re-opening...';
+  const r = await fetch(`/api/book/${bid}/decision`, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({decision: 'pending'}),
+  });
+  if (r.ok) {
+    tr.style.opacity = '0.3';
+    setTimeout(() => tr.remove(), 250);
+  } else {
+    btn.disabled = false;
+    btn.textContent = 'Re-open';
+    alert(`Failed: ${await r.text()}`);
+  }
+});
+</script>
+{% endblock %}

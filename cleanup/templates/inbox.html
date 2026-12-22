@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% from "_macros.html" import confidence_bar %}
+{% block title %}Calibre Cleanup{% endblock %}
+
+{% block content %}
+<section class="hero">
+  <h1>What to fix</h1>
+  <p class="muted">
+    {{ library }} ·
+    {{ counts.confirmed }} of {{ total }} fully confirmed
+  </p>
+  <div class="progress">
+    <div class="progress-fill" style="width: {{ (counts.confirmed / total * 100) if total else 0 }}%"></div>
+  </div>
+</section>
+
+<section class="task-grid">
+
+  <a href="/isbn" class="task-card primary {{ 'has-work' if counts.isbn else '' }}">
+    <div class="prio">priority 0 · ISBN-verified</div>
+    <h2>📚 {{ counts.isbn }} books ready to apply from ISBN</h2>
+    <p>Fetched canonical metadata via ISBN lookup. One-click writes
+       title, authors, publisher, and year through to Calibre.</p>
+  </a>
+
+  <a href="/titles" class="task-card {{ 'has-work' if counts.titles else '' }}">
+    <div class="prio">priority 1 · AI proposal</div>
+    <h2>{{ counts.titles }} title / author updates (no ISBN)</h2>
+    <p>Books where AI proposes a corrected title or author, but no ISBN
+       was verified. Eyeball before applying.</p>
+  </a>
+
+  <a href="/clusters" class="task-card {{ 'has-work' if counts.clusters else '' }}">
+    <div class="prio">duplicates</div>
+    <h2>{{ counts.clusters }} duplicate clusters</h2>
+    <p>Groups of books we think are the same work. Pick the winner; losers
+       are moved to recoverable trash.</p>
+  </a>
+
+  <a href="/covers" class="task-card {{ 'has-work' if counts.covers else '' }}">
+    <div class="prio">priority 2</div>
+    <h2>{{ counts.covers }} missing or junk covers</h2>
+    <p>Books whose cover image is missing or unreadable.</p>
+  </a>
+
+  <a href="/categorize" class="task-card {{ 'has-work' if counts.metadata else '' }}">
+    <div class="prio">priority 3</div>
+    <h2>{{ counts.metadata }} books needing categories</h2>
+    <p>Confirmed-title books that still need BISAC codes + tags.</p>
+  </a>
+
+  <a href="/trash" class="task-card {{ 'has-work' if counts.junk else '' }}">
+    <div class="prio">trash</div>
+    <h2>{{ counts.junk }} junk candidates</h2>
+    <p>Records the classifier flagged as not-a-real-book.</p>
+  </a>
+
+</section>
+
+{% if not counts.isbn and not counts.titles and not counts.clusters
+      and not counts.covers and not counts.metadata and not counts.junk %}
+<section class="block empty">
+  <h2>Nothing to do 🎉</h2>
+  <p class="muted">Every book is in a confirmed state. Click <em>↻ Run worker</em> to re-scan.</p>
+</section>
+{% endif %}
+
+<footer class="inbox-footer muted">
+  <a href="/decisions">Decisions log →</a>
+  <span>Re-open anything you previously accepted or skipped.</span>
+</footer>
+{% endblock %}

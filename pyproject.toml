@@ -1,0 +1,28 @@
+[project]
+name = "colophon"
+version = "0.1.0"
+description = "AI-assisted Calibre library cleanup — FastAPI UI + background worker that talks to a noetica service."
+requires-python = ">=3.10"
+dependencies = [
+    "fastapi>=0.110",
+    "uvicorn>=0.27",
+    "httpx>=0.27",
+    "jinja2>=3.1",
+    "pydantic>=2.5",
+    "python-multipart>=0.0.9",
+    "Pillow>=10.0",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[tool.pytest.ini_options]
+testpaths = ["cleanup/tests"]
+addopts = "-ra -q"
+# Markers we use to scope which tests run:
+#   needs_calibre — invokes calibre-debug against the fixture.
+#   slow          — takes more than ~5s.
+markers = [
+    "needs_calibre: requires the calibre-debug binary to be installed",
+    "slow: slower than a couple seconds; opt out with `-m 'not slow'`",
+]

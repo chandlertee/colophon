@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% from "_macros.html" import confidence_bar %}
+{% block title %}Categorize · Calibre Cleanup{% endblock %}
+
+{% block content %}
+<h1>Categorize</h1>
+<p class="muted">{{ items | length }} confirmed books awaiting BISAC + tags.</p>
+
+<div class="grid grid-cat">
+  {% for b in items %}
+    <article class="book-card cat-card" data-book-id="{{ b.book_id }}">
+      <img src="/covers/{{ b.book_id }}.jpg" class="cover" loading="lazy">
+      <h3>{{ b.calibre.title if b.calibre else '(no title)' }}</h3>
+      <p class="authors muted">{{ b.calibre.authors | join(', ') if b.calibre else '—' }}</p>
+
+      {% set cat = b.evidence.category or {} %}
+      <div class="bisac-chips">
+        {% for c in cat.get('bisac', []) %}
+          <span class="chip" data-code="{{ c.code }}">{{ c.code }} · {{ '%.2f'|format(c.confidence) }}</span>
+        {% endfor %}
+      </div>
+      <div class="tag-pills">
+        {% for t in cat.get('tags', []) %}
+          <span class="pill tag">{{ t }}</span>
+        {% endfor %}
+      </div>
+
+      <button class="btn-primary"
+              onclick="acceptCategories({{ b.book_id }}, this)">Accept</button>
+    </article>
+  {% endfor %}
+</div>
+
+<script>
+async function acceptCategories(bid, btn) {
+  const card = btn.closest('.cat-card');
+  const codes = [...card.querySelectorAll('.chip')].map(e => e.dataset.code);
+  const tags = [...card.querySelectorAll('.tag')].map(e => e.textContent.trim());
+  const resp = await fetch(`/api/book/${bid}/categories`, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({bisac: codes, tags: tags, write_tags_to_calibre: true}),
+  });
+  if (resp.ok) card.remove();
+  else alert(`Failed: ${await resp.text()}`);
+}
+</script>
+{% endblock %}

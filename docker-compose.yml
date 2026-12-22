@@ -1,0 +1,42 @@
+# colophon stack
+#
+# One service: cleanup-app — AI-assisted Calibre metadata fixer (port 8765).
+#
+# Mounts the Calibre library read/write at /books (the same path your
+# calibre-web instance serves). Resolves
+# calibre-web by container name over the shared external network `ai-net`,
+# and reaches the noetica sibling stack over the host gateway at
+# `host.docker.internal:8001` (noetica publishes its API on the host).
+#
+# Bring up with `./bin/up`. See README.md for first-time setup.
+
+services:
+
+  cleanup-app:
+    build: .
+    container_name: cleanup-app
+    environment:
+      - NOETICA_URL=${NOETICA_URL:-http://host.docker.internal:8001}
+      - NOETICA_API_KEY=${NOETICA_API_KEY:-}
+      - NOETICA_MODEL_VISION=${NOETICA_MODEL_VISION:-qwen2.5vl:7b}
+      - CALIBRE_WEB_URL=${CALIBRE_WEB_URL:-http://calibre-web:8083/}
+      - TZ=${TZ:-Etc/UTC}
+    # Resolve host.docker.internal on Linux too (Docker Desktop maps it
+    # automatically; on plain Docker Engine this gateway entry is required).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ${BOOKS_VOLUME}:/books
+    ports:
+      - "${CLEANUP_APP_PORT:-8765}:8765"
+    restart: unless-stopped
+    networks: [ai-net]
+
+networks:
+  ai-net:
+    # Created by this stack's ./bin/up (or `docker network create ai-net`).
+    # Joining the same network is how cleanup-app resolves `calibre-web` by
+    # container name. noetica is reached separately over the host gateway
+    # (see NOETICA_URL above), so it does not need to share this network.
+    external: true
+    name: ai-net

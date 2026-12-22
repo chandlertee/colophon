@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+#
+# Start the colophon stack (cleanup-app).
+#
+# This stack is a peer of:
+#   - calibre-web   (the reader / OPDS UI, on the shared `ai-net` network)
+#   - noetica       (Ollama-backed structured-output API, sibling repo)
+#
+# calibre-web must be on the shared `ai-net` network — cleanup-app resolves it
+# by container name. noetica is reached over the host gateway at
+# host.docker.internal:8001 (it publishes its API on the host), so it does NOT
+# need to share ai-net. Start both via their own `./bin/up` first.
+
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+if [[ ! -f "$REPO_ROOT/.env" ]]; then
+  echo "✗ $REPO_ROOT/.env missing. Copy .env.example and edit BOOKS_VOLUME." >&2
+  exit 1
+fi
+
+echo "→ Ensuring shared network 'ai-net' exists"
+docker network create ai-net 2>/dev/null || true
+
+# Friendly warnings — not fatal, because the user might be starting things
+# in a different order. cleanup-app will retry its own dependency checks.
+if ! docker network inspect ai-net --format '{{range .Containers}}{{.Name}} {{end}}' 2>/dev/null | grep -qw calibre-web; then
+  echo "⚠ calibre-web not seen on ai-net — start your calibre-web container on ai-net so the liveness check passes." >&2
+fi
+if ! curl -sf http://localhost:8001/v1/health >/dev/null 2>&1; then
+  echo "⚠ noetica not reachable at http://localhost:8001 — start it ('cd ../noetica && ./bin/up') so AI passes work." >&2
+fi
+
+echo "→ Starting colophon"
+( cd "$REPO_ROOT" && docker compose up -d )
+
+echo
+echo "✓ cleanup-app up. Wait ~5s for the health check then visit:"
+echo "    http://localhost:${CLEANUP_APP_PORT:-8765}/"

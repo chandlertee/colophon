@@ -1,0 +1,378 @@
+{% extends "base.html" %}
+{% from "_macros.html" import confidence_bar %}
+{% block title %}{{ page_title or 'Title / Author updates' }}{% endblock %}
+
+{% block content %}
+<header class="titles-header">
+  <a href="/" class="back">← dashboard</a>
+  <h1>{{ page_title or 'Title / Author updates' }}</h1>
+  {# Bulk apply lives on /isbn only, and only when there's a green pile to
+     clear. Writes the same fields as the per-card green button, in one go. #}
+  {% if page_kind == 'isbn' and (green_count|default(0)) > 0 %}
+  <button id="apply-all-isbn" class="btn-primary lg"
+          data-green-count="{{ green_count }}">
+    ✓ Apply all {{ green_count }} confirmed
+  </button>
+  {% endif %}
+  <p class="muted">
+    <span id="cursor-pos">1</span> / {{ items|length }} books ·
+    highest-confidence first ·
+    <kbd>j</kbd>/<kbd>↓</kbd> next, <kbd>k</kbd>/<kbd>↑</kbd> prev,
+    <kbd>i</kbd> apply ISBN, <kbd>t</kbd> apply title+authors, <kbd>r</kbd> skip
+  </p>
+</header>
+
+{% if not items %}
+<section class="block empty">
+  <h2>Nothing to review</h2>
+  <p class="muted">No books currently have a title/author proposal different from Calibre's stored value.</p>
+</section>
+{% endif %}
+
+<div class="titles-stack" id="titles-stack">
+{% for item in items %}
+  <article class="title-card-v2" data-book-id="{{ item.book_id }}"
+           data-idx="{{ loop.index0 }}"
+           data-has-cover="{{ '1' if item.has_cover else '0' }}">
+
+    <div class="card-top">
+      <div class="cover-pane">
+        <img src="/covers/{{ item.book_id }}.jpg"
+             alt="cover" class="cover-xl" loading="lazy">
+        <div class="meta-strip">
+          <span class="bid">#{{ item.book_id }}</span>
+          <span class="score">score {{ '%.2f'|format(item.score) }}</span>
+        </div>
+      </div>
+
+      <div class="info-pane">
+        {# ---- ISBN status banner: the gatekeeper ---- #}
+        {% if item.isbn %}
+          <div class="isbn-banner trust-{{ item.isbn.trust }}">
+            <div class="banner-row">
+              <span class="banner-icon">
+                {% if item.isbn.trust == 'green' %}✓
+                {% elif item.isbn.trust == 'red' %}✗
+                {% else %}?{% endif %}
+              </span>
+              <div>
+                <div class="banner-title">
+                  ISBN <code>{{ item.isbn.canonical }}</code>
+                  <span class="banner-label">
+                    {% if item.isbn.trust == 'green' %}— confirmed by external lookup
+                    {% elif item.isbn.trust == 'red' %}— mismatches external lookup
+                    {% elif item.isbn.trust == 'yellow' %}— unverified
+                    {% endif %}
+                  </span>
+                </div>
+                <div class="banner-sub muted">
+                  source: {{ item.isbn.source }}
+                  · scoreboard conf {{ '%.2f'|format(item.isbn.confidence) }}
+                </div>
+              </div>
+            </div>
+            {% if item.isbn.fetched and item.isbn.fetched.title %}
+              <div class="fetched-pane">
+                <div class="fetched-label">External says this ISBN is:</div>
+                <div class="fetched-head">
+                  {# Publisher cover beside the local one — visual confirmation
+                     beats a title-string match. Lazy-loaded + cached server
+                     side; falls back to the placeholder when none is found. #}
+                  <img src="/fetched-cover/{{ item.book_id }}.jpg"
+                       alt="publisher cover" class="fetched-cover-thumb"
+                       loading="lazy"
+                       title="Cover for this ISBN (publisher edition)">
+                  <div>
+                    <div class="fetched-title">{{ item.isbn.fetched.title }}</div>
+                    <div class="fetched-authors muted">
+                      {{ item.isbn.fetched.authors|join(', ') if item.isbn.fetched.authors else '—' }}
+                    </div>
+                  </div>
+                </div>
+                {% if item.isbn.fetched.year or item.isbn.fetched.publisher %}
+                  <div class="fetched-aux muted">
+                    {% if item.isbn.fetched.year %}{{ item.isbn.fetched.year }}{% endif %}
+                    {% if item.isbn.fetched.publisher %} · {{ item.isbn.fetched.publisher }}{% endif %}
+                  </div>
+                {% endif %}
+                {% if item.isbn.fetched.series or item.isbn.fetched.tags or item.isbn.fetched.language %}
+                  <div class="fetched-extra muted">
+                    {% if item.isbn.fetched.series %}
+                      <span class="chip">series: {{ item.isbn.fetched.series }}{% if item.isbn.fetched.series_index %} #{{ item.isbn.fetched.series_index|int }}{% endif %}</span>
+                    {% endif %}
+                    {% if item.isbn.fetched.language %}<span class="chip">🌐 {{ item.isbn.fetched.language }}</span>{% endif %}
+                    {% for tag in item.isbn.fetched.tags[:6] %}<span class="chip">{{ tag }}</span>{% endfor %}
+                  </div>
+                {% endif %}
+                {% if item.isbn.fetched.description %}
+                  <details class="fetched-blurb">
+                    <summary class="muted">blurb</summary>
+                    <p>{{ item.isbn.fetched.description }}</p>
+                  </details>
+                {% endif %}
+
+                {# Apply button lives WITH the data it would write.
+                   Styled by trust: primary on green, warning on red/yellow
+                   so the user knows our heuristic isn't sure. Even on red,
+                   the user can override if they've eyeballed the data —
+                   the heuristic compares fetched-title to AI/embedded title,
+                   so a wrong AI extraction can flag a correct ISBN as red. #}
+                <button class="apply-isbn-btn trust-{{ item.isbn.trust }}"
+                        data-action="use-isbn-data"
+                        data-fetched-title="{{ item.isbn.fetched.title|e }}"
+                        data-fetched-authors="{{ item.isbn.fetched.authors|join(',')|e }}"
+                        data-fetched-publisher="{{ (item.isbn.fetched.publisher or '')|e }}"
+                        data-fetched-year="{{ item.isbn.fetched.year or '' }}"
+                        data-fetched-series="{{ (item.isbn.fetched.series or '')|e }}"
+                        data-fetched-series-index="{{ item.isbn.fetched.series_index or '' }}"
+                        data-fetched-language="{{ (item.isbn.fetched.language or '')|e }}"
+                        data-fetched-tags="{{ item.isbn.fetched.tags|join('|')|e }}"
+                        data-fetched-description="{{ (item.isbn.fetched.description or '')|e }}">
+                  {% if item.isbn.trust == 'green' %}
+                    <span class="kbd-hint">[i]</span> ✓ Apply this ISBN's metadata
+                  {% elif item.isbn.trust == 'red' %}
+                    <span class="kbd-hint">[i]</span> ⚠ Apply anyway (heuristic says mismatch)
+                  {% else %}
+                    <span class="kbd-hint">[i]</span> Apply this ISBN's metadata
+                  {% endif %}
+                </button>
+              </div>
+            {% endif %}
+          </div>
+        {% else %}
+          <div class="isbn-banner trust-none">
+            <span class="banner-icon">∅</span>
+            <span class="banner-title">No ISBN available</span>
+          </div>
+        {% endif %}
+
+        {# ---- Title/Author comparison + AI accept buttons ---- #}
+        <div class="compare-row">
+          <div class="compare-col side-current">
+            <h3>Current (Calibre)</h3>
+            <p class="comp-title">{{ item.current.title or '(no title)' }}</p>
+            <p class="comp-authors">{{ item.current.authors|join(', ') if item.current.authors else '(no authors)' }}</p>
+          </div>
+          <div class="compare-arrow">→</div>
+          <div class="compare-col side-proposed">
+            <h3>Proposed (AI · {{ item.proposed.source }})</h3>
+            <p class="comp-title">{{ item.proposed.title or '(none)' }}</p>
+            <p class="comp-authors">{{ item.proposed.authors|join(', ') if item.proposed.authors else '(none)' }}</p>
+          </div>
+        </div>
+
+        <div class="ai-actions">
+          {# Primary AI button: full title+authors. Plus a row of "just this
+             field" secondaries. Sits immediately under the comparison so
+             it's obvious these buttons write the AI side. #}
+          {% set primary_is_isbn = item.isbn and item.isbn.trust == 'green' and item.isbn.fetched and item.isbn.fetched.title %}
+          <button class="{{ 'btn-secondary' if primary_is_isbn else 'btn-primary lg' }}"
+                  data-action="accept-both">
+            <span class="kbd-hint">[t]</span> Use AI proposal (title + authors)
+          </button>
+          <button class="btn-tertiary" data-action="accept-title">title only</button>
+          <button class="btn-tertiary" data-action="accept-authors">authors only</button>
+        </div>
+
+        <div class="conf-strip">
+          {{ confidence_bar(item.proposed.confidence) }}
+          <span class="muted">AI confidence</span>
+          {% if item.proposed.evidence %}
+            <span class="evidence-quote">"{{ item.proposed.evidence }}"</span>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+
+    <div class="card-bottom">
+      <button class="btn-tertiary" data-action="reject">
+        <span class="kbd-hint">[r]</span> Skip (no changes)
+      </button>
+      <a class="muted small" href="/book/{{ item.book_id }}" target="_blank">view raw evidence →</a>
+    </div>
+  </article>
+{% endfor %}
+</div>
+
+<script>
+(function () {
+  // `cards` is the LIVE working list — we splice from it as cards are
+  // accepted/rejected. Keeps focus and progress count honest as the page
+  // shrinks.
+  const cards = Array.from(document.querySelectorAll('.title-card-v2'));
+  const total = cards.length;
+
+  // ----- bulk "Apply all N confirmed" (only rendered on /isbn) -----
+  const applyAllBtn = document.getElementById('apply-all-isbn');
+  if (applyAllBtn) {
+    applyAllBtn.addEventListener('click', async () => {
+      const n = applyAllBtn.dataset.greenCount;
+      if (!confirm(
+        `Apply ISBN-confirmed metadata to ${n} book(s)? This writes to Calibre.`
+      )) return;
+      const label = applyAllBtn.textContent;
+      applyAllBtn.disabled = true;
+      applyAllBtn.textContent = 'Applying…';
+      let resp;
+      try {
+        resp = await fetch('/api/isbn/apply-all', {method: 'POST'});
+      } catch (e) {
+        alert(`Request failed: ${e}`);
+        applyAllBtn.disabled = false;
+        applyAllBtn.textContent = label;
+        return;
+      }
+      if (!resp.ok) {
+        // Safety preflight (calibre-web / Calibre.app running) or server error
+        // — one clear message, then let the user retry.
+        let detail = await resp.text();
+        try { detail = JSON.parse(detail).detail || detail; } catch (_) {}
+        alert(`Could not apply: ${detail}`);
+        applyAllBtn.disabled = false;
+        applyAllBtn.textContent = label;
+        return;
+      }
+      const summary = await resp.json();
+      let msg = `Applied ${summary.applied} book(s).`;
+      if (summary.failed) msg += ` ${summary.failed} failed — see console.`;
+      if (summary.errors && summary.errors.length) console.warn('apply-all errors', summary.errors);
+      alert(msg);
+      // Reload so the classifier re-runs: applied books drop out of the isbn
+      // bucket, any failures stay for another look.
+      window.location.reload();
+    });
+  }
+
+  if (!cards.length) return;
+  let cursor = 0;
+  const posEl = document.getElementById('cursor-pos');
+  const totalEl = document.querySelector('.titles-header .muted');
+
+  function focusCard(idx) {
+    if (!cards.length) {
+      // Last card was just removed.
+      posEl.textContent = "0";
+      return;
+    }
+    cursor = Math.max(0, Math.min(cards.length - 1, idx));
+    cards.forEach((c, i) => c.classList.toggle('is-active', i === cursor));
+    cards[cursor].scrollIntoView({behavior: 'smooth', block: 'start'});
+    posEl.textContent = String(cursor + 1);
+    // Update the "X / Y books" total too — Y is the current queue length.
+    if (totalEl) {
+      const remaining = cards.length;
+      totalEl.innerHTML = totalEl.innerHTML.replace(
+        /\d+ \/ \d+ books/,
+        `${cursor + 1} / ${remaining} books`,
+      );
+    }
+  }
+
+  function removeCard(card) {
+    // Animate out, then drop from the DOM and `cards` list.
+    card.classList.add('removing');
+    const idx = cards.indexOf(card);
+    setTimeout(() => {
+      card.remove();
+      if (idx > -1) cards.splice(idx, 1);
+      // After removal, focus what's at the same index (effectively the
+      // "next" card, since we just removed one before it). Clamp.
+      focusCard(Math.min(idx, cards.length - 1));
+    }, 280);
+  }
+
+  focusCard(0);
+
+  async function applyAction(card, action, btn) {
+    const bid = card.dataset.bookId;
+    let body;
+    if (action === 'use-isbn-data') {
+      const d = btn ? btn.dataset : {};
+      const fetchedYear = d.fetchedYear ? parseInt(d.fetchedYear, 10) : null;
+      const fetchedSeriesIndex = d.fetchedSeriesIndex ? parseFloat(d.fetchedSeriesIndex) : null;
+      // Tags are pipe-delimited so genre strings containing commas survive.
+      const fetchedTags = d.fetchedTags ? d.fetchedTags.split('|').filter(Boolean) : null;
+      body = {
+        accept_title: true, accept_authors: true,
+        accept_isbn: true,  // user is endorsing the ISBN itself
+        title_override: d.fetchedTitle || null,
+        authors_override: d.fetchedAuthors ? d.fetchedAuthors.split(',') : null,
+        publisher_override: d.fetchedPublisher || null,
+        year_override: fetchedYear || null,
+        series_override: d.fetchedSeries || null,
+        series_index_override: fetchedSeriesIndex,
+        language_override: d.fetchedLanguage || null,
+        tags_override: fetchedTags,
+        description_override: d.fetchedDescription || null,
+        // Grab the publisher cover only when the book has none — never
+        // silently overwrite a cover the user already has.
+        accept_cover: card.dataset.hasCover === '0',
+      };
+    } else if (action === 'reject') {
+      // Rejected = "I looked, decided not to apply, don't bug me again."
+      // Persisted in scoreboard.decision so it sticks across reloads + worker
+      // runs. Card disappears from the queue once the write returns.
+      const r = await fetch(`/api/book/${bid}/decision`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({decision: 'rejected'}),
+      });
+      if (r.ok) removeCard(card);
+      else alert(`Failed: ${await r.text()}`);
+      return;
+    } else {
+      body = {
+        accept_title: action !== 'accept-authors',
+        accept_authors: action !== 'accept-title',
+        accept_isbn: false,
+      };
+    }
+    const resp = await fetch(`/api/book/${bid}/accept-proposal`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body),
+    });
+    if (resp.ok) {
+      card.classList.add('accepted');
+      card.querySelectorAll('button').forEach(b => b.disabled = true);
+      // Brief "✓ applied" beat on the button the user actually clicked,
+      // then remove so the next card moves up.
+      if (btn) btn.textContent = '✓ applied to Calibre';
+      setTimeout(() => removeCard(card), 600);
+    } else {
+      alert(`Failed: ${await resp.text()}`);
+    }
+  }
+
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-action]');
+    if (!btn) return;
+    const card = btn.closest('.title-card-v2');
+    if (!card) return;
+    applyAction(card, btn.dataset.action, btn);
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+    if (e.key === 'j' || e.key === 'ArrowDown') { e.preventDefault(); focusCard(cursor + 1); }
+    else if (e.key === 'k' || e.key === 'ArrowUp') { e.preventDefault(); focusCard(cursor - 1); }
+    else if (e.key === 'i') {
+      // [i] = apply this ISBN's metadata, regardless of trust color.
+      // Cards without an Apply ISBN button just ignore the key.
+      e.preventDefault();
+      const card = cards[cursor];
+      const isbnBtn = card.querySelector('.apply-isbn-btn');
+      if (isbnBtn) applyAction(card, isbnBtn.dataset.action, isbnBtn);
+    }
+    else if (e.key === 't') {
+      // [t] = accept the AI title+authors proposal.
+      e.preventDefault();
+      const card = cards[cursor];
+      const btn = card.querySelector('.ai-actions [data-action="accept-both"]');
+      if (btn) applyAction(card, btn.dataset.action, btn);
+    }
+    else if (e.key === 'r') { e.preventDefault(); applyAction(cards[cursor], 'reject'); }
+  });
+})();
+</script>
+{% endblock %}
