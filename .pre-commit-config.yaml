@@ -1,0 +1,10 @@
+# Local dev hooks. Enable with:  pip install pre-commit && pre-commit install
+repos:
+  - repo: local
+    hooks:
+      - id: no-personal-data
+        name: no personal data (paths, private repo names, library names)
+        entry: bash .github/scripts/check-no-personal-data.sh
+        language: system
+        pass_filenames: false
+        always_run: true
