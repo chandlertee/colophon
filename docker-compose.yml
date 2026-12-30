@@ -28,7 +28,9 @@ services:
     volumes:
       - ${BOOKS_VOLUME}:/books
     ports:
-      - "${CLEANUP_APP_PORT:-8765}:8765"
+      # Localhost only by default: the app has no login. Set CLEANUP_APP_BIND
+      # to expose it (see .env.example).
+      - "${CLEANUP_APP_BIND:-127.0.0.1}:${CLEANUP_APP_PORT:-8765}:8765"
     restart: unless-stopped
     networks: [ai-net]
 

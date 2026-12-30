@@ -46,11 +46,7 @@
         </label>
       {% endif %}
       <div class="actions">
-        <button class="btn-trash"
-                hx-post="/api/book/{{ b.book_id }}/trash"
-                hx-confirm="Move book {{ b.book_id }} to trash?"
-                hx-swap="outerHTML"
-                hx-target="closest .book-card">Trash</button>
+        <button type="button" class="btn-trash">Trash</button>
       </div>
     </div>
   </article>

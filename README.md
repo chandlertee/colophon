@@ -67,6 +67,10 @@ docker compose exec cleanup-app python -m cleanup.bootstrap --library /books
 open http://localhost:8765/
 ```
 
+The app has no login, so it only accepts connections from the machine it runs
+on. To reach it from other devices on a network you trust, set
+`CLEANUP_APP_BIND=0.0.0.0` in `.env`.
+
 `./bin/down` stops just this stack; noetica and calibre-web keep running.
 
 ## Layout
@@ -89,7 +93,7 @@ open http://localhost:8765/
     ├── lib/
     │   └── ai/            book-domain prompts + schemas + noetica client
     ├── templates/         Jinja templates
-    ├── static/            CSS + htmx
+    ├── static/            CSS + JS
     ├── tests/             pytest suite (≈250 tests, <10s without Calibre)
     └── legacy/            archived pre-AI CSV-pipeline scripts
 ```

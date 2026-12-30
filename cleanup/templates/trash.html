@@ -16,11 +16,7 @@
       <p class="reasoning muted">{{ j.reasoning or '—' }}</p>
       <p>{{ confidence_bar(b.score) }}</p>
       <div class="actions">
-        <button class="btn-trash"
-                hx-post="/api/book/{{ b.book_id }}/trash"
-                hx-confirm="Move book {{ b.book_id }} to trash?"
-                hx-target="closest .book-card"
-                hx-swap="outerHTML">Trash</button>
+        <button type="button" class="btn-trash">Trash</button>
       </div>
     </article>
   {% endfor %}
