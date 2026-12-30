@@ -69,7 +69,9 @@
   document.getElementById('btn-merge').onclick = () => {
     const winner = selectedWinner();
     if (!winner) { alert('Pick a winner first.'); return; }
-    if (!confirm('Merge ' + ({{ members | length }} - 1) + ' loser(s) into book ' + winner + '?')) return;
+    const losers = document.querySelectorAll('#cluster-form .book-card').length - 1;
+    if (losers < 1) { alert('Nothing left to merge.'); return; }
+    if (!confirm('Merge ' + losers + ' loser(s) into book ' + winner + '?')) return;
     decide('merge', {winner_id: winner});
   };
   document.getElementById('btn-distinct').onclick = () => {

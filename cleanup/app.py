@@ -32,10 +32,12 @@ import asyncio
 import json
 import logging
 import os
+import shutil
 import threading
 import webbrowser
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, HTTPException, Path as PathParam, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
@@ -73,6 +75,28 @@ STATIC_DIR = HERE / "static"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 app = FastAPI(title="Calibre Cleanup", version="0.2.0")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+def _is_cross_site(request: Request) -> bool:
+    """True when a browser says this request came from some other site.
+
+    The app has no login, so without this any web page open in the user's
+    browser could POST to it (e.g. trash books). Browsers send
+    `Sec-Fetch-Site` to localhost/HTTPS; over plain HTTP on a LAN they only
+    send `Origin`. Non-browser clients (curl, scripts) send neither.
+    """
+    fetch_site = request.headers.get("sec-fetch-site")
+    if fetch_site:
+        return fetch_site not in ("same-origin", "none")
+    origin = request.headers.get("origin")
+    return bool(origin) and urlsplit(origin).netloc != request.headers.get("host")
+
+
+@app.middleware("http")
+async def _block_cross_site_writes(request: Request, call_next):
+    if request.method not in ("GET", "HEAD", "OPTIONS") and _is_cross_site(request):
+        return JSONResponse({"detail": "cross-site request blocked"}, status_code=403)
+    return await call_next(request)
 
 
 # ----- worker control -----
@@ -478,6 +502,16 @@ async def clusters_index(request: Request):
     )
 
 
+def _active_cluster_members(conn, cluster_id: int) -> list[int]:
+    """Cluster members, minus any the user has already trashed."""
+    out = []
+    for bid in scoreboard.cluster_members(conn, cluster_id):
+        row = scoreboard.get_book(conn, bid)
+        if not row or row["decision"] != "trashed":
+            out.append(bid)
+    return out
+
+
 @app.get("/cluster/{cluster_id}", response_class=HTMLResponse)
 async def cluster_view(request: Request, cluster_id: int):
     with db_conn() as conn:
@@ -486,7 +520,7 @@ async def cluster_view(request: Request, cluster_id: int):
         ).fetchone()
         if not cluster_row:
             raise HTTPException(404, f"cluster {cluster_id} not found")
-        member_ids = scoreboard.cluster_members(conn, cluster_id)
+        member_ids = _active_cluster_members(conn, cluster_id)
         members = [_book_view(conn, bid) for bid in member_ids]
         members = [m for m in members if m]
 
@@ -550,7 +584,15 @@ async def categorize_inbox(request: Request):
 @app.get("/trash", response_class=HTMLResponse)
 async def trash_inbox(request: Request):
     with db_conn() as conn:
-        rows = scoreboard.list_by_status(conn, "junk_candidate", limit=100)
+        # Only undecided books: same rule as the dashboard's junk count.
+        rows = conn.execute(
+            """
+            SELECT * FROM book
+            WHERE status = 'junk_candidate' AND
+                  COALESCE(decision, 'pending') NOT IN ('accepted', 'rejected', 'trashed')
+            ORDER BY score ASC LIMIT 100
+            """
+        ).fetchall()
         items = [_book_view(conn, int(r["book_id"])) for r in rows]
     return templates.TemplateResponse(
         request, "trash.html", {"items": [i for i in items if i]}
@@ -638,7 +680,7 @@ async def api_cluster_decision(cluster_id: int, body: ClusterDecision):
         ).fetchone()
         if not cluster_row:
             raise HTTPException(404)
-        members = scoreboard.cluster_members(conn, cluster_id)
+        members = _active_cluster_members(conn, cluster_id)
 
         if body.action == "defer":
             scoreboard.set_cluster_decision(conn, cluster_id, "deferred", body.winner_id, _now())
@@ -658,6 +700,8 @@ async def api_cluster_decision(cluster_id: int, body: ClusterDecision):
             if not body.winner_id or body.winner_id not in members:
                 raise HTTPException(400, "winner_id must be a cluster member")
             losers = body.losers or [m for m in members if m != body.winner_id]
+            if not losers:
+                raise HTTPException(400, "nothing left to merge")
             # Perform merge with safety wrapper.
             try:
                 _merge_cluster(body.winner_id, losers)
@@ -675,12 +719,26 @@ async def api_cluster_decision(cluster_id: int, body: ClusterDecision):
     raise HTTPException(400, f"unknown action: {body.action}")
 
 
-def _merge_cluster(winner_id: int, loser_ids: list[int]) -> None:
-    """Take a backup, move loser files to trash, attach surviving formats,
-    then remove losers from Calibre.
+def _error_text(e: Exception) -> str:
+    """Prefer calibredb's own stderr over 'returned non-zero exit status 1'."""
+    return (getattr(e, "stderr", None) or "").strip() or str(e)
 
-    Implementation borrows the pattern from existing fix_duplicates.py — but
-    bypasses the CSV step since the user already decided in the UI.
+
+def _restore_trashed(trashed: Path, book_dir: Path) -> None:
+    """Undo a `Trash.move_book_dir`: put a book's files back in the library."""
+    if book_dir.exists():
+        raise RuntimeError(f"{book_dir} already exists; files are still in {trashed}")
+    # Calibre may have tidied away an author folder that was left empty.
+    book_dir.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(trashed), str(book_dir))
+
+
+def _merge_cluster(winner_id: int, loser_ids: list[int]) -> None:
+    """Take a backup, attach surviving formats to the winner, move loser files
+    to trash, then remove losers from Calibre.
+
+    Raises if any step fails, so the caller never records a merge that didn't
+    happen. Files already trashed go back for every loser Calibre still lists.
     """
     paths = get_paths(LIBRARY)
     audit = AuditLog(
@@ -691,49 +749,58 @@ def _merge_cluster(winner_id: int, loser_ids: list[int]) -> None:
     )
     db = CalibreDB(LIBRARY)
     trash = Trash(LIBRARY)
-    with safe_write_context(LIBRARY, backup_dir=paths.backup_dir):
-        # 1. Attach loser formats to winner that the winner doesn't already have.
-        winner = get_book(LIBRARY, winner_id)
-        if not winner:
-            raise RuntimeError(f"winner {winner_id} not found")
-        winner_formats = {f.upper() for f in winner.formats}
-        for lid in loser_ids:
-            loser = get_book(LIBRARY, lid)
-            if not loser:
-                continue
-            for f in book_files(LIBRARY, loser):
-                ext = f.suffix.upper().lstrip(".")
-                if ext and ext not in winner_formats:
-                    try:
+    moved: list[tuple[int, Path, Path]] = []  # (book_id, trashed, book_dir)
+    try:
+        with safe_write_context(LIBRARY, backup_dir=paths.backup_dir):
+            winner = get_book(LIBRARY, winner_id)
+            if not winner:
+                raise RuntimeError(f"winner {winner_id} not found")
+            losers = [b for b in (get_book(LIBRARY, lid) for lid in loser_ids) if b]
+
+            # 1. Attach loser formats the winner doesn't already have.
+            winner_formats = {f.upper() for f in winner.formats}
+            for loser in losers:
+                for f in book_files(LIBRARY, loser):
+                    ext = f.suffix.upper().lstrip(".")
+                    if ext and ext not in winner_formats:
                         db.add_format(winner_id, f, replace=False)
                         winner_formats.add(ext)
-                        audit.record(winner_id, "add_format", source_book=lid, file=str(f), format=ext)
-                    except Exception as e:  # noqa: BLE001
-                        audit.error(winner_id, f"add_format failed: {e}", source_book=lid)
-        # 2. Move loser book-dirs to trash before remove (so files survive even if the
-        # remove succeeds).
-        for lid in loser_ids:
-            loser = get_book(LIBRARY, lid)
-            if not loser:
-                continue
-            book_dir = LIBRARY / loser.path
-            try:
+                        audit.record(winner_id, "add_format", source_book=loser.book_id,
+                                     file=str(f), format=ext)
+
+            # 2. Trash loser dirs first: calibredb's remove deletes whatever is
+            #    still in them.
+            for loser in losers:
+                book_dir = LIBRARY / loser.path
                 trashed = trash.move_book_dir(
-                    book_dir, lid, loser.title or "", "ui_merge_cluster",
+                    book_dir, loser.book_id, loser.title or "", "ui_merge_cluster",
                     reason=f"merged into {winner_id}",
                 )
                 if trashed:
-                    audit.record(lid, "trashed", path=str(trashed))
-            except Exception as e:  # noqa: BLE001
-                audit.error(lid, f"trash failed: {e}")
-        # 3. Remove loser records.
-        try:
-            db.remove(loser_ids)
-            for lid in loser_ids:
-                audit.record(lid, "removed")
-        except Exception as e:  # noqa: BLE001
-            audit.error(None, f"calibredb remove failed: {e}", losers=loser_ids)
-    audit.write()
+                    moved.append((loser.book_id, trashed, book_dir))
+                    audit.record(loser.book_id, "trashed", path=str(trashed))
+
+            # 3. Remove loser records.
+            if losers:
+                db.remove([b.book_id for b in losers])
+                for loser in losers:
+                    audit.record(loser.book_id, "removed")
+    except Exception as e:  # noqa: BLE001
+        message = _error_text(e)
+        audit.error(None, message, losers=loser_ids)
+        for bid, trashed, book_dir in moved:
+            try:
+                # A multi-book remove can fail partway; leave the ones that
+                # really are gone in the trash.
+                if get_book(LIBRARY, bid):
+                    _restore_trashed(trashed, book_dir)
+                    audit.record(bid, "restored", path=str(book_dir))
+            except Exception as restore_error:  # noqa: BLE001
+                audit.error(bid, f"restore failed: {restore_error}")
+                message += f" (book {bid} not restored: {restore_error})"
+        raise RuntimeError(message) from e
+    finally:
+        audit.write()
 
 
 class AcceptProposal(BaseModel):
@@ -968,7 +1035,13 @@ async def api_trash_book(book_id: int):
             trashed = trash.move_book_dir(
                 book_dir, book_id, book.title or "", "ui_trash_book", reason="ui trash",
             )
-            db.remove([book_id])
+            try:
+                db.remove([book_id])
+            except Exception:
+                # Calibre still lists the book, so give it its files back.
+                if trashed:
+                    _restore_trashed(trashed, book_dir)
+                raise
             audit.record(book_id, "trashed", path=str(trashed))
     except Exception as e:  # noqa: BLE001
         audit.error(book_id, str(e))

@@ -2,7 +2,7 @@
 name = "colophon"
 version = "0.1.0"
 description = "AI-assisted Calibre library cleanup — FastAPI UI + background worker that talks to a noetica service."
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.110",
     "uvicorn>=0.27",
